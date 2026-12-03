@@ -152,6 +152,10 @@ public class DrawBuffers {
             DrawParametersBuffer.setBaseInstance(paramPtr, baseInstance);
         }
 
+        // luka: remember whether this layer has anything to draw in the section (draw batch builders skip it otherwise)
+        if (size > 0) section.layerMask |= (byte) (1 << renderType.ordinal());
+        else section.layerMask &= (byte) ~(1 << renderType.ordinal());
+
         updateUniformData(section);
 
         buffer.release();
@@ -230,6 +234,7 @@ public class DrawBuffers {
     }
 
     public void buildDrawBatchesIndirect(Vector3d cameraPos, IndirectBuffer indirectBuffer, StaticQueue<RenderSection> queue, TerrainRenderType terrainRenderType) {
+        final int layerBit = 1 << terrainRenderType.ordinal();
         long bufferPtr = cmdBufferPtr;
 
         boolean isTranslucent = terrainRenderType == TerrainRenderType.TRANSLUCENT;
@@ -244,6 +249,7 @@ public class DrawBuffers {
         if (backFaceCulling) {
             for (var iterator = queue.iterator(isTranslucent); iterator.hasNext(); ) {
                 final RenderSection section = iterator.next();
+                if ((section.layerMask & layerBit) == 0) continue; // luka: nothing of this layer in the section
 
                 sectionIndices[count] = section.inAreaIndex;
                 masks[count] = getMask(cameraPos, section);
@@ -325,6 +331,7 @@ public class DrawBuffers {
         else {
             for (var iterator = queue.iterator(isTranslucent); iterator.hasNext(); ) {
                 final RenderSection section = iterator.next();
+                if ((section.layerMask & layerBit) == 0) continue; // luka: nothing of this layer in the section
 
                 sectionIndices[count] = section.inAreaIndex;
                 count++;
@@ -363,13 +370,15 @@ public class DrawBuffers {
             return;
         }
 
-        ByteBuffer byteBuffer = MemoryUtil.memByteBuffer(cmdBufferPtr, queue.size() * QuadFacing.COUNT * CMD_STRIDE);
+        // luka: copy only the commands written (drawCount), not the room for every face of every queued section
+        ByteBuffer byteBuffer = MemoryUtil.memByteBuffer(cmdBufferPtr, drawCount * CMD_STRIDE);
         indirectBuffer.recordCopyCmd(byteBuffer.position(0));
 
         vkCmdDrawIndexedIndirect(Renderer.getCommandBuffer(), indirectBuffer.getId(), indirectBuffer.getOffset(), drawCount, CMD_STRIDE);
     }
 
     public void buildDrawBatchesDirect(Vector3d cameraPos, StaticQueue<RenderSection> queue, TerrainRenderType terrainRenderType) {
+        final int layerBit = 1 << terrainRenderType.ordinal();
         boolean isTranslucent = terrainRenderType == TerrainRenderType.TRANSLUCENT;
         boolean backFaceCulling = Initializer.CONFIG.backFaceCulling && !isTranslucent;
 
@@ -382,6 +391,7 @@ public class DrawBuffers {
         if (backFaceCulling) {
             for (var iterator = queue.iterator(isTranslucent); iterator.hasNext(); ) {
                 final RenderSection section = iterator.next();
+                if ((section.layerMask & layerBit) == 0) continue; // luka: nothing of this layer in the section
 
                 sectionIndices[count] = section.inAreaIndex;
                 masks[count] = getMask(cameraPos, section);
@@ -450,6 +460,7 @@ public class DrawBuffers {
 
             for (var iterator = queue.iterator(isTranslucent); iterator.hasNext(); ) {
                 final RenderSection section = iterator.next();
+                if ((section.layerMask & layerBit) == 0) continue; // luka: nothing of this layer in the section
 
                 sectionIndices[count] = section.inAreaIndex;
                 count++;

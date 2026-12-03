@@ -29,6 +29,8 @@ public class RenderSection {
     public short lastFrame = -1;
     private short lastFrame2 = -1;
     public short inAreaIndex;
+    /** luka: bit per TerrainRenderType ordinal, set while the section has geometry of that layer uploaded. */
+    public byte layerMask;
 
     public byte adjDirs;
     public RenderSection
@@ -291,6 +293,7 @@ public class RenderSection {
     }
 
     public void resetDrawParameters(TerrainRenderType renderType) {
+        this.layerMask &= (byte) ~(1 << renderType.ordinal());
         for (int i = 0; i < QuadFacing.COUNT; ++i) {
             DrawBuffers drawBuffers = this.chunkArea.getDrawBuffers();
             long ptr = DrawParametersBuffer.getParamsPtr(drawBuffers.getDrawParamsPtr(), this.inAreaIndex, renderType.ordinal(), i);
@@ -384,6 +387,7 @@ public class RenderSection {
     }
 
     private void resetDrawParameters() {
+        this.layerMask = 0;
         if (this.chunkArea == null)
             return;
 

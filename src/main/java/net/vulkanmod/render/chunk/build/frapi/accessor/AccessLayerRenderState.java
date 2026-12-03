@@ -23,5 +23,8 @@ import net.vulkanmod.render.chunk.build.frapi.mesh.MutableMeshImpl;
 public interface AccessLayerRenderState {
 	MutableMeshImpl getMutableMesh();
 
+	/** luka: the mesh if one was made, else null (reading without making one). */
+	default MutableMeshImpl getMutableMeshIfPresent() { return getMutableMesh(); }
+
 	void setRenderTypeGetter(ItemRenderTypeGetter renderTypeGetter);
 }

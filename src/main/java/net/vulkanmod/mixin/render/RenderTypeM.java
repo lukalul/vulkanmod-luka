@@ -12,6 +12,8 @@ import com.mojang.blaze3d.vertex.VertexFormat;
 import net.minecraft.client.renderer.rendertype.RenderSetup;
 import net.minecraft.client.renderer.rendertype.RenderType;
 import net.vulkanmod.interfaces.ExtendedRenderType;
+import net.vulkanmod.interfaces.shader.ExtendedRenderPipeline;
+import net.vulkanmod.render.luka.EntityInstancing;
 import net.vulkanmod.render.engine.VkCommandEncoder;
 import net.vulkanmod.render.engine.VkRenderPass;
 import net.vulkanmod.render.vertex.TerrainRenderType;
@@ -25,6 +27,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
+import java.util.List;
 import java.util.Map;
 import java.util.OptionalDouble;
 import java.util.OptionalInt;
@@ -54,8 +57,37 @@ public class RenderTypeM implements ExtendedRenderType {
     @Shadow @Final private RenderSetup state;
     @Shadow @Final protected String name;
 
+    @Unique private int lukaInstanceable; // 0 unknown, 1 yes, 2 no, 3 item type (only while unsorted)
+
+    @Override
+    public boolean luka$instanceable() {
+        int v = this.lukaInstanceable;
+        if (v == 0) {
+            var self = (RenderType) (Object) this;
+            var pipeline = ((RenderSetupAccessor) (Object) this.state).pipeline();
+            boolean item = EntityInstancing.isItemPipeline(pipeline);
+            boolean ok = EntityInstancing.ENABLED && (!self.sortOnUpload() || item) && EntityInstancing.wantsVariant(pipeline);
+            v = !ok ? 2 : item && self.sortOnUpload() ? 3 : 1;
+            this.lukaInstanceable = v;
+        }
+        // 3: the held/dropped item type, which vanilla sorts: instanced only while luka switched that sort off
+        return (v == 1 || v == 3 && EntityInstancing.unsortedItems)
+                && ExtendedRenderPipeline.of(((RenderSetupAccessor) (Object) this.state).pipeline()).luka$getInstancedPipeline() != null;
+    }
+
+    @Override
+    public void luka$drawInstanced(List<EntityInstancing.PartData> parts) {
+        this.luka$draw(null, parts);
+    }
+
     @Overwrite
     public void draw(MeshData meshData) {
+        this.luka$draw(meshData, null);
+    }
+
+    /** The vanilla draw (meshData), or the instanced model parts (parts) with the same pass setup. */
+    @Unique
+    private void luka$draw(MeshData meshData, List<EntityInstancing.PartData> parts) {
         Matrix4fStack matrix4fStack = RenderSystem.getModelViewStack();
         final var renderSetupAccessor = (RenderSetupAccessor) (Object) this.state;
         Consumer<Matrix4fStack> consumer = renderSetupAccessor.layeringTransform().getModifier();
@@ -72,17 +104,8 @@ public class RenderTypeM implements ExtendedRenderType {
 
         Map<String, RenderSetup.TextureAndSampler> map = this.state.getTextures();
 
-        GpuBuffer gpuBuffer = renderSetupAccessor.pipeline().getVertexFormat().uploadImmediateVertexBuffer(meshData.vertexBuffer());
-        GpuBuffer gpuBuffer2;
-        VertexFormat.IndexType indexType;
-        if (meshData.indexBuffer() == null) {
-            RenderSystem.AutoStorageIndexBuffer autoStorageIndexBuffer = RenderSystem.getSequentialBuffer(meshData.drawState().mode());
-            gpuBuffer2 = autoStorageIndexBuffer.getBuffer(meshData.drawState().indexCount());
-            indexType = autoStorageIndexBuffer.type();
-        } else {
-            gpuBuffer2 = renderSetupAccessor.pipeline().getVertexFormat().uploadImmediateIndexBuffer(meshData.indexBuffer());
-            indexType = meshData.drawState().indexType();
-        }
+        // luka: no uploadImmediateVertexBuffer / uploadImmediateIndexBuffer here: the Drawer below copies the data
+        // itself, so those copies were never used (every immediate batch was copied twice)
 
         RenderTarget renderTarget = renderSetupAccessor.outputTarget().getRenderTarget();
         GpuTextureView gpuTextureView = RenderSystem.outputColorTextureOverride != null ? RenderSystem.outputColorTextureOverride : renderTarget.getColorTextureView();
@@ -97,7 +120,6 @@ public class RenderTypeM implements ExtendedRenderType {
 
             RenderSystem.bindDefaultUniforms(renderPass);
             renderPass.setUniform("DynamicTransforms", gpuBufferSlice);
-            renderPass.setVertexBuffer(0, gpuBuffer);
 
             for(Map.Entry<String, RenderSetup.TextureAndSampler> entry : map.entrySet()) {
                 renderPass.bindTexture(entry.getKey(), entry.getValue().textureView(), entry.getValue().sampler());
@@ -106,13 +128,28 @@ public class RenderTypeM implements ExtendedRenderType {
             VRenderSystem.applyModelViewMatrix(RenderSystem.getModelViewMatrix());
             VRenderSystem.calculateMVP();
 
-//            renderPass.setIndexBuffer(gpuBuffer2, indexType);
-//            renderPass.drawIndexed(0, 0, meshData.drawState().indexCount(), 1);
-
             VkCommandEncoder commandEncoder = (VkCommandEncoder) RenderSystem.getDevice().createCommandEncoder();
-            commandEncoder.trySetup((VkRenderPass) renderPass);
 
-            Renderer.getDrawer().draw(meshData.vertexBuffer(), meshData.indexBuffer(), meshData.drawState().mode(), meshData.drawState().format(), meshData.drawState().vertexCount());
+            if (parts == null) {
+                commandEncoder.trySetup((VkRenderPass) renderPass);
+                Renderer.getDrawer().draw(meshData.vertexBuffer(), meshData.indexBuffer(), meshData.drawState().mode(), meshData.drawState().format(), meshData.drawState().vertexCount());
+            } else {
+                boolean bound;
+                EntityInstancing.drawing = true;
+                try {
+                    bound = commandEncoder.trySetup((VkRenderPass) renderPass);
+                } finally {
+                    EntityInstancing.drawing = false;
+                }
+                if (bound) {
+                    int vertexSize = renderSetupAccessor.pipeline().getVertexFormat().getVertexSize();
+                    for (EntityInstancing.PartData d : parts) {
+                        if (d.count > 0) {
+                            Renderer.getDrawer().drawInstanced(d.mesh(), d.meshVertices, d.instances(), d.count, vertexSize, EntityInstancing.INSTANCE_STRIDE);
+                        }
+                    }
+                }
+            }
         }
 
         if (meshData != null) {

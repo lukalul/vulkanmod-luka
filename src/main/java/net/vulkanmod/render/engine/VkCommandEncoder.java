@@ -821,7 +821,7 @@ public class VkCommandEncoder implements CommandEncoder {
     public void setupUniforms(VkRenderPass renderPass) {
         RenderPipeline renderPipeline = renderPass.pipeline;
         EGlProgram glProgram = ExtendedRenderPipeline.of(renderPass.pipeline).getProgram();
-        Pipeline pipeline = ExtendedRenderPipeline.of(renderPass.pipeline).getPipeline();
+        Pipeline pipeline = net.vulkanmod.render.luka.EntityInstancing.pipelineFor(renderPass.pipeline);
 
         for (UBO ubo : pipeline.getBuffers()) {
             String uniformName = ubo.name;
@@ -867,7 +867,7 @@ public class VkCommandEncoder implements CommandEncoder {
     }
 
     public boolean bindPipeline(RenderPipeline renderPipeline) {
-        Pipeline pipeline = ExtendedRenderPipeline.of(renderPipeline).getPipeline();
+        Pipeline pipeline = net.vulkanmod.render.luka.EntityInstancing.pipelineFor(renderPipeline);
 
         if (pipeline == null) {
             return false;

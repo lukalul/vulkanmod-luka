@@ -5,6 +5,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import net.minecraft.client.model.geom.ModelPart;
 import net.vulkanmod.interfaces.ExtendedVertexBuilder;
 import net.vulkanmod.interfaces.ModelPartCubeMixed;
+import net.vulkanmod.render.luka.EntityInstancing;
 import net.vulkanmod.render.model.CubeModel;
 import net.vulkanmod.render.vertex.format.I32_SNorm;
 import net.vulkanmod.vulkan.util.ColorUtil;
@@ -19,13 +20,26 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import java.util.List;
 
 @Mixin(ModelPart.class)
-public abstract class ModelPartM {
+public abstract class ModelPartM implements EntityInstancing.Part {
     @Shadow @Final private List<ModelPart.Cube> cubes;
 
     @Unique Vector3f normal = new Vector3f();
+    @Unique private EntityInstancing.PartData lukaPartData;
+
+    @Override
+    public EntityInstancing.PartData luka$partData() {
+        EntityInstancing.PartData d = this.lukaPartData;
+        if (d == null) this.lukaPartData = d = EntityInstancing.PartData.create(this.cubes);
+        return d;
+    }
 
     @Inject(method = "compile", at = @At("HEAD"), cancellable = true)
     private void injCompile(PoseStack.Pose pose, VertexConsumer vertexConsumer, int light, int overlay, int color, CallbackInfo ci) {
+        // luka: drawn as a GPU instance of the part's cached mesh when the batch allows it (EntityInstancing)
+        if (EntityInstancing.ENABLED && EntityInstancing.record(vertexConsumer, this, pose, light, overlay, color)) {
+            ci.cancel();
+            return;
+        }
         this.renderCubes(pose, vertexConsumer, light, overlay, color);
         ci.cancel();
     }

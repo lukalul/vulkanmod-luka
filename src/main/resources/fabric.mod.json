@@ -4,13 +4,13 @@
   "version": "${version}",
 
   "name": "VulkanMod",
-  "description": "Bring Vulkan to Minecraft!",
+  "description": "Bring Vulkan to Minecraft! Modified by luka (changes listed in LUKA-CHANGES.md in the sources).",
   "authors": [
     "Collateral"
   ],
   "contact": {
     "homepage": "",
-    "sources": "https://github.com/xCollateral/VulkanMod"
+    "sources": "https://github.com/lukalul/vulkanmod-luka"
   },
 
   "icon": "assets/vulkanmod/vlogo.png",

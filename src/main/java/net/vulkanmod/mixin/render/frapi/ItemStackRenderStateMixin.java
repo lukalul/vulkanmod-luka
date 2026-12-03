@@ -26,9 +26,9 @@ abstract class ItemStackRenderStateMixin {
 
     @Inject(method = "visitExtents", at = @At(value = "INVOKE", target = "Lcom/mojang/blaze3d/vertex/PoseStack$Pose;setIdentity()V", shift = At.Shift.BEFORE))
     private void afterLayerLoad(Consumer<Vector3fc> posConsumer, CallbackInfo ci, @Local(ordinal = 0) Vector3f vec, @Local ItemStackRenderState.LayerRenderState layer, @Local Matrix4f matrix, @Share("pipe") LocalRef<QuadToPosPipe> pipeRef) {
-        MutableMeshImpl mutableMesh = ((AccessLayerRenderState) layer).getMutableMesh();
+        MutableMeshImpl mutableMesh = ((AccessLayerRenderState) layer).getMutableMeshIfPresent();
 
-        if (mutableMesh.size() > 0) {
+        if (mutableMesh != null && mutableMesh.size() > 0) {
             QuadToPosPipe pipe = pipeRef.get();
             pipe.matrix = matrix;
             // Use the mutable version here as it does not use a ThreadLocal or cursor stack

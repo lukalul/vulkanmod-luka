@@ -90,6 +90,7 @@ public class Drawer {
     }
 
     public void resetBuffers(int currentFrame) {
+        net.vulkanmod.render.luka.EntityInstancing.newFrame();
         this.vertexBuffers[currentFrame].reset();
         this.indexBuffers[currentFrame].reset();
         this.uniformBuffers[currentFrame].reset();
@@ -125,6 +126,38 @@ public class Drawer {
                 draw(vertexBuffer, vertexCount);
             }
         }
+    }
+
+    /**
+     * luka: one model part's mesh (binding 0) drawn once per instance record (binding 1), both copied into this
+     * frame's vertex buffer (EntityInstancing).
+     */
+    public void drawInstanced(ByteBuffer mesh, int meshVertices, ByteBuffer instances, int instanceCount, int vertexSize, int instanceStride) {
+        VertexBuffer vertexBuffer = this.vertexBuffers[this.currentFrame];
+        int meshBytes = meshVertices * vertexSize;
+        vertexBuffer.copyBuffer(mesh, meshBytes);
+        long meshId = vertexBuffer.getId();
+        long meshOffset = vertexBuffer.getOffset();
+        vertexBuffer.copyBuffer(instances, instanceCount * instanceStride);
+        long instId = vertexBuffer.getId();
+        long instOffset = vertexBuffer.getOffset();
+        if (instId != meshId) { // the buffer grew between the two copies: the mesh again, into the new buffer
+            vertexBuffer.copyBuffer(mesh, meshBytes);
+            meshId = vertexBuffer.getId();
+            meshOffset = vertexBuffer.getOffset();
+        }
+
+        AutoIndexBuffer autoIndexBuffer = getAutoIndexBuffer(VertexFormat.Mode.QUADS, meshVertices);
+        autoIndexBuffer.checkCapacity(meshVertices);
+        int indexCount = autoIndexBuffer.getIndexCount(meshVertices);
+
+        VkCommandBuffer commandBuffer = Renderer.getCommandBuffer();
+        try (org.lwjgl.system.MemoryStack stack = org.lwjgl.system.MemoryStack.stackPush()) {
+            vkCmdBindVertexBuffers(commandBuffer, 0, stack.longs(meshId, instId), stack.longs(meshOffset, instOffset));
+        }
+        IndexBuffer indexBuffer = autoIndexBuffer.getIndexBuffer();
+        bindIndexBuffer(commandBuffer, indexBuffer, indexBuffer.indexType.value);
+        vkCmdDrawIndexed(commandBuffer, indexCount, instanceCount, 0, 0, 0);
     }
 
     public void drawIndexed(Buffer vertexBuffer, IndexBuffer indexBuffer, int indexCount) {

@@ -249,6 +249,8 @@ public abstract class Pipeline {
     public static class Builder {
         public final VertexFormat vertexFormat;
         public final String name;
+        /** luka: second vertex binding with one record per instance (EntityInstancing). */
+        public boolean lukaInstanced;
         List<UBO> UBOs = new ArrayList<>();
         List<ImageDescriptor> imageDescriptors = new ArrayList<>();
         PushConstants pushConstants;

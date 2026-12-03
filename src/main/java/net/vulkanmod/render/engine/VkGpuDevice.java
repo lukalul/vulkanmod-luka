@@ -399,6 +399,32 @@ public class VkGpuDevice implements GpuDevice {
         extPipeline.setProgram(eGlProgram);
 
         extPipeline.setPipeline(pipeline);
+
+        // luka: entity pipelines also get the instanced variant (EntityInstancing); without it they draw as before
+        extPipeline.luka$setInstancedPipeline(null);
+        if (net.vulkanmod.render.luka.EntityInstancing.wantsVariant(renderPipeline)) {
+            try {
+                GLSLParser parser2 = new GLSLParser();
+                parser2.setVertexFormat(renderPipeline.getVertexFormat());
+                parser2.parse(new Lexer(vshSrc), GLSLParser.Stage.VERTEX);
+                parser2.parse(new Lexer(fshSrc), GLSLParser.Stage.FRAGMENT);
+                UBO[] ubos2 = parser2.createUBOs();
+                List<ImageDescriptor> samplers2 = parser2.getSamplerList();
+                String vsh2 = net.vulkanmod.render.luka.EntityInstancing.transformVertexShader(parser2.getOutput(GLSLParser.Stage.VERTEX));
+                if (vsh2 == null) {
+                    LOGGER.warn("luka: no instanced variant for {} (unexpected vertex shader)", renderPipeline);
+                } else {
+                    Pipeline.Builder builder2 = new Pipeline.Builder(renderPipeline.getVertexFormat(), configName + "_luka_inst");
+                    builder2.lukaInstanced = true;
+                    builder2.setUniforms(List.of(ubos2), samplers2);
+                    builder2.setShaderSrc(SPIRVUtils.ShaderKind.VERTEX_SHADER, vsh2);
+                    builder2.setShaderSrc(SPIRVUtils.ShaderKind.FRAGMENT_SHADER, parser2.getOutput(GLSLParser.Stage.FRAGMENT));
+                    extPipeline.luka$setInstancedPipeline(builder2.createGraphicsPipeline());
+                }
+            } catch (Throwable t) {
+                LOGGER.error("luka: instanced variant of {} failed", renderPipeline, t);
+            }
+        }
     }
 
     @Environment(EnvType.CLIENT)

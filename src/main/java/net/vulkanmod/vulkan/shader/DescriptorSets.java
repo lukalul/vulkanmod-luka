@@ -34,11 +34,25 @@ public class DescriptorSets {
     private final ImageDescriptor.State[] boundTextures;
     private final IntBuffer dynamicOffsets;
 
+    // luka (2026-12-03): the descriptor writes are made once per pipeline in native memory and filled in place, instead of
+    // new struct wrappers and arrays on every update (~0.7 GB of garbage per 40 s in a travel recording)
+    private final VkWriteDescriptorSet.Buffer lukaWrites;
+    private final VkDescriptorBufferInfo.Buffer lukaBufferInfos;
+    private final VkDescriptorImageInfo.Buffer lukaImageInfos;
+    private final LongBuffer lukaSet;
+
     DescriptorSets(Pipeline pipeline) {
         this.pipeline = pipeline;
         this.boundTextures = new ImageDescriptor.State[pipeline.imageDescriptors.size()];
         this.dynamicOffsets = MemoryUtil.memAllocInt(pipeline.buffers.size());
         this.boundUBs = new long[pipeline.buffers.size()];
+
+        int nb = pipeline.buffers.size(), ni = pipeline.imageDescriptors.size();
+        this.lukaWrites = VkWriteDescriptorSet.calloc(Math.max(1, nb + ni));
+        this.lukaWrites.limit(nb + ni);
+        this.lukaBufferInfos = VkDescriptorBufferInfo.calloc(Math.max(1, nb));
+        this.lukaImageInfos = VkDescriptorImageInfo.calloc(Math.max(1, ni));
+        this.lukaSet = MemoryUtil.memAllocLong(1);
 
         Arrays.setAll(boundTextures, i -> new ImageDescriptor.State(0, 0));
 
@@ -54,8 +68,9 @@ public class DescriptorSets {
             this.updateUniforms(uniformBuffer);
             this.updateDescriptorSet(stack, uniformBuffer);
 
+            this.lukaSet.put(0, currentSet);
             vkCmdBindDescriptorSets(commandBuffer, bindPoint, pipeline.pipelineLayout,
-                                    0, stack.longs(currentSet), dynamicOffsets);
+                                    0, this.lukaSet, dynamicOffsets);
         }
     }
 
@@ -159,8 +174,9 @@ public class DescriptorSets {
 
         this.currentSet = this.sets[this.currentIdx];
 
-        VkWriteDescriptorSet.Buffer descriptorWrites = VkWriteDescriptorSet.calloc(pipeline.buffers.size() + pipeline.imageDescriptors.size(), stack);
-        VkDescriptorBufferInfo.Buffer[] bufferInfos = new VkDescriptorBufferInfo.Buffer[pipeline.buffers.size()];
+        final long writes = this.lukaWrites.address();
+        final long bufferInfos = this.lukaBufferInfos.address();
+        final long imageInfos = this.lukaImageInfos.address();
 
         //TODO maybe ubo update is not needed everytime
         int i = 0;
@@ -168,23 +184,22 @@ public class DescriptorSets {
             Buffer ub = ubo.getBufferSlice().getBuffer();
             boundUBs[i] = ub.getId();
 
-            bufferInfos[i] = VkDescriptorBufferInfo.calloc(1, stack);
-            bufferInfos[i].buffer(boundUBs[i]);
-            bufferInfos[i].range(ubo.getSize());
+            long bufferInfo = bufferInfos + (long) i * VkDescriptorBufferInfo.SIZEOF;
+            VkDescriptorBufferInfo.nbuffer(bufferInfo, boundUBs[i]);
+            VkDescriptorBufferInfo.noffset(bufferInfo, 0L);
+            VkDescriptorBufferInfo.nrange(bufferInfo, ubo.getSize());
 
-            VkWriteDescriptorSet descriptorWrite = descriptorWrites.get(i);
-            descriptorWrite.sType$Default();
-            descriptorWrite.dstBinding(ubo.getBinding());
-            descriptorWrite.dstArrayElement(0);
-            descriptorWrite.descriptorType(ubo.getType());
-            descriptorWrite.descriptorCount(1);
-            descriptorWrite.pBufferInfo(bufferInfos[i]);
-            descriptorWrite.dstSet(currentSet);
+            long write = writes + (long) i * VkWriteDescriptorSet.SIZEOF;
+            VkWriteDescriptorSet.nsType(write, VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
+            VkWriteDescriptorSet.ndstBinding(write, ubo.getBinding());
+            VkWriteDescriptorSet.ndstArrayElement(write, 0);
+            VkWriteDescriptorSet.ndescriptorType(write, ubo.getType());
+            VkWriteDescriptorSet.ndescriptorCount(write, 1);
+            MemoryUtil.memPutAddress(write + VkWriteDescriptorSet.PBUFFERINFO, bufferInfo);
+            VkWriteDescriptorSet.ndstSet(write, currentSet);
 
             ++i;
         }
-
-        VkDescriptorImageInfo.Buffer[] imageInfo = new VkDescriptorImageInfo.Buffer[pipeline.imageDescriptors.size()];
 
         for (int j = 0; j < pipeline.imageDescriptors.size(); ++j) {
             ImageDescriptor imageDescriptor = pipeline.imageDescriptors.get(j);
@@ -203,28 +218,27 @@ public class DescriptorSets {
             if (imageDescriptor.isReadOnlyLayout)
                 image.readOnlyLayout();
 
-            imageInfo[j] = VkDescriptorImageInfo.calloc(1, stack);
-            imageInfo[j].imageLayout(layout);
-            imageInfo[j].imageView(view);
+            long imageInfo = imageInfos + (long) j * VkDescriptorImageInfo.SIZEOF;
+            VkDescriptorImageInfo.nimageLayout(imageInfo, layout);
+            VkDescriptorImageInfo.nimageView(imageInfo, view);
+            VkDescriptorImageInfo.nsampler(imageInfo, imageDescriptor.useSampler ? sampler : VK_NULL_HANDLE);
 
-            if (imageDescriptor.useSampler) {
-                imageInfo[j].sampler(sampler);
-            }
-
-            VkWriteDescriptorSet descriptorWrite = descriptorWrites.get(i);
-            descriptorWrite.sType$Default();
-            descriptorWrite.dstBinding(imageDescriptor.getBinding());
-            descriptorWrite.dstArrayElement(0);
-            descriptorWrite.descriptorType(imageDescriptor.getType());
-            descriptorWrite.descriptorCount(1);
-            descriptorWrite.pImageInfo(imageInfo[j]);
-            descriptorWrite.dstSet(currentSet);
+            long write = writes + (long) i * VkWriteDescriptorSet.SIZEOF;
+            VkWriteDescriptorSet.nsType(write, VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
+            VkWriteDescriptorSet.ndstBinding(write, imageDescriptor.getBinding());
+            VkWriteDescriptorSet.ndstArrayElement(write, 0);
+            VkWriteDescriptorSet.ndescriptorType(write, imageDescriptor.getType());
+            VkWriteDescriptorSet.ndescriptorCount(write, 1);
+            MemoryUtil.memPutAddress(write + VkWriteDescriptorSet.PIMAGEINFO, imageInfo);
+            VkWriteDescriptorSet.ndstSet(write, currentSet);
 
             this.boundTextures[j].set(view, sampler);
             ++i;
         }
 
-        vkUpdateDescriptorSets(DEVICE, descriptorWrites, null);
+        if (i == 0)
+            return;
+        vkUpdateDescriptorSets(DEVICE, this.lukaWrites, null);
     }
 
     private void createDescriptorSets(MemoryStack stack) {
@@ -302,6 +316,10 @@ public class DescriptorSets {
         vkDestroyDescriptorPool(DEVICE, descriptorPool, null);
 
         MemoryUtil.memFree(this.dynamicOffsets);
+        this.lukaWrites.free();
+        this.lukaBufferInfos.free();
+        this.lukaImageInfos.free();
+        MemoryUtil.memFree(this.lukaSet);
     }
 
 }

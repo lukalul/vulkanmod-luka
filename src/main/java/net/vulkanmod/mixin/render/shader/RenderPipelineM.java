@@ -12,6 +12,17 @@ import org.spongepowered.asm.mixin.Unique;
 public abstract class RenderPipelineM implements ExtendedRenderPipeline {
     @Unique GraphicsPipeline pipeline;
     @Unique EGlProgram eGlProgram;
+    @Unique GraphicsPipeline lukaInstanced;
+
+    @Override
+    public GraphicsPipeline luka$getInstancedPipeline() {
+        return this.lukaInstanced;
+    }
+
+    @Override
+    public void luka$setInstancedPipeline(GraphicsPipeline pipeline) {
+        this.lukaInstanced = pipeline;
+    }
 
     @Override
     public void setPipeline(GraphicsPipeline pipeline) {

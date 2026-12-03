@@ -17,4 +17,9 @@ public interface ExtendedRenderPipeline {
     GraphicsPipeline getPipeline();
 
     EGlProgram getProgram();
+
+    /** luka: the variant with per-instance inputs (EntityInstancing), or null. */
+    GraphicsPipeline luka$getInstancedPipeline();
+
+    void luka$setInstancedPipeline(GraphicsPipeline pipeline);
 }

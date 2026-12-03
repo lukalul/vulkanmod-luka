@@ -37,7 +37,7 @@ public class GraphicsPipeline extends Pipeline {
         this.pushConstants = builder.pushConstants;
         this.vertexFormat = builder.vertexFormat;
 
-        this.vertexInputDescription = new VertexInputDescription(this.vertexFormat);
+        this.vertexInputDescription = new VertexInputDescription(this.vertexFormat, builder.lukaInstanced);
 
         createDescriptorSetLayout();
         createPipelineLayout();
@@ -258,8 +258,26 @@ public class GraphicsPipeline extends Pipeline {
         final VkVertexInputAttributeDescription.Buffer attributeDescriptions;
         final VkVertexInputBindingDescription.Buffer bindingDescriptions;
 
-        VertexInputDescription(VertexFormat vertexFormat) {
-            if (vertexFormat != DefaultVertexFormat.EMPTY) {
+        VertexInputDescription(VertexFormat vertexFormat, boolean instanced) {
+            if (vertexFormat != DefaultVertexFormat.EMPTY && instanced) {
+                // luka: entity instancing (net.vulkanmod.render.luka.EntityInstancing), binding 1 = one record per model part
+                VkVertexInputBindingDescription.Buffer base = getBindingDescription(vertexFormat);
+                VkVertexInputAttributeDescription.Buffer baseAttr = getAttributeDescriptions(vertexFormat);
+                this.bindingDescriptions = VkVertexInputBindingDescription.calloc(2);
+                this.bindingDescriptions.get(0).set(base.get(0));
+                this.bindingDescriptions.get(1).binding(1).stride(net.vulkanmod.render.luka.EntityInstancing.INSTANCE_STRIDE).inputRate(VK_VERTEX_INPUT_RATE_INSTANCE);
+                int n = baseAttr.capacity();
+                this.attributeDescriptions = VkVertexInputAttributeDescription.calloc(n + 7);
+                for (int i = 0; i < n; i++) this.attributeDescriptions.get(i).set(baseAttr.get(i));
+                for (int i = 0; i < 4; i++)
+                    this.attributeDescriptions.get(n + i).binding(1).location(8 + i).format(VK_FORMAT_R32G32B32A32_SFLOAT).offset(16 * i);
+                this.attributeDescriptions.get(n + 4).binding(1).location(12).format(VK_FORMAT_R8G8B8A8_UNORM).offset(64);
+                this.attributeDescriptions.get(n + 5).binding(1).location(13).format(VK_FORMAT_R16G16_SINT).offset(68);
+                this.attributeDescriptions.get(n + 6).binding(1).location(14).format(VK_FORMAT_R16G16_SINT).offset(72);
+                MemoryUtil.memFree(base);
+                MemoryUtil.memFree(baseAttr);
+            }
+            else if (vertexFormat != DefaultVertexFormat.EMPTY) {
                 this.bindingDescriptions = getBindingDescription(vertexFormat);
                 this.attributeDescriptions = getAttributeDescriptions(vertexFormat);
             }

@@ -169,6 +169,11 @@ public class CubeModel {
             return transformed;
         }
 
+        /** luka: the untransformed position (EntityInstancing meshes). */
+        public Vector3f localPos() {
+            return pos;
+        }
+
         public float u() {
             return u;
         }
