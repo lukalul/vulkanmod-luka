@@ -96,6 +96,7 @@ public class Renderer {
 
     private static int currentFrame = 0;
     private static int imageIndex;
+    private static int outOfDateLogged;
     private static int lastReset = -1;
     private VkCommandBuffer currentCmdBuffer;
     private boolean recordingCmds = false;
@@ -270,21 +271,41 @@ public class Renderer {
             // Check is swapchain has images before acquiring
             if (swapChain.hasImages()) {
                 IntBuffer pImageIndex = stack.mallocInt(1);
-                long semaphore = imageAvailableSemaphores.get(currentFrame);
 
                 int vkResult = vkAcquireNextImageKHR(device, swapChain.getId(), VUtil.UINT64_MAX,
-                                                     semaphore, VK_NULL_HANDLE, pImageIndex);
+                                                     imageAvailableSemaphores.get(currentFrame), VK_NULL_HANDLE, pImageIndex);
 
-                if (vkResult == VK_SUBOPTIMAL_KHR || vkResult == VK_ERROR_OUT_OF_DATE_KHR || swapChainUpdate) {
+                // luka (2026-12-05, report GK3N99H4: "Index 411 out of bounds for length 3" in SwapChain.getColorAttachment
+                // a few seconds after start, RTX 3070 Ti; upstream has the same code): VK_ERROR_OUT_OF_DATE_KHR acquires no
+                // image and leaves pImageIndex unwritten, and its junk was used as the image index. Now the swapchain is
+                // made again at once and the acquire retried; if there is still no image, this frame is drawn without one
+                // (not presented, as when the swapchain has no images) and the next frame recreates it.
+                for (int retry = 0; vkResult == VK_ERROR_OUT_OF_DATE_KHR && retry < 3
+                        && framesNum == Initializer.CONFIG.frameQueueSize; retry++) {
+                    if (outOfDateLogged++ < 5) Initializer.LOGGER.info("Swapchain out of date at acquire: recreated, acquiring again");
+                    recreateSwapChain();
+                    swapChainUpdate = false;
+                    currentCmdBuffer = mainCommandBuffers.get(currentFrame);
+                    if (!swapChain.hasImages()) break;
+                    vkResult = vkAcquireNextImageKHR(device, swapChain.getId(), VUtil.UINT64_MAX,
+                                                     imageAvailableSemaphores.get(currentFrame), VK_NULL_HANDLE, pImageIndex);
+                }
+
+                if (vkResult == VK_SUCCESS || vkResult == VK_SUBOPTIMAL_KHR) {
+                    if (vkResult == VK_SUBOPTIMAL_KHR) swapChainUpdate = true;
+                    imageIndex = pImageIndex.get(0);
+                    swapChain.setAcquired(true);
+                }
+                else if (vkResult == VK_ERROR_OUT_OF_DATE_KHR) {
                     swapChainUpdate = true;
                 }
-                else if (vkResult != VK_SUCCESS) {
+                else {
                     throw new RuntimeException("Cannot acquire next swap chain image: %s".formatted(VkResult.decode(vkResult)));
                 }
-
-                imageIndex = pImageIndex.get(0);
-                swapChain.setAcquired(true);
             }
+
+            // the image drawn into must exist even when none was acquired this frame (the swapchain may have fewer now)
+            if (imageIndex < 0 || (imageIndex >= swapChain.getImagesNum() && swapChain.getImagesNum() > 0)) imageIndex = 0;
 
             this.beginMainRenderPass(stack);
         }
